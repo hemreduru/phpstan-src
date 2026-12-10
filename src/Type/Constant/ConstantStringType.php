@@ -110,6 +110,22 @@ class ConstantStringType extends StringType implements ConstantScalarType
 		return TrinaryLogic::createFromBoolean($reflectionProvider->hasClass($this->value));
 	}
 
+	/**
+	 * Whether the value may name a class when it is compared: a class PHPStan does not know
+	 * may still exist at runtime, so a name of the right form is maybe one. Passing the value
+	 * where a class-string is expected asks isClassString(), which knows only known classes.
+	 */
+	public function canBeClassString(): TrinaryLogic
+	{
+		if ($this->isClassString()->yes()) {
+			return TrinaryLogic::createYes();
+		}
+
+		return Strings::match($this->value, '#^[a-zA-Z_\\x7f-\\xff\\\\][a-zA-Z0-9_\\x7f-\\xff\\\\]*\\z#') !== null
+			? TrinaryLogic::createMaybe()
+			: TrinaryLogic::createNo();
+	}
+
 	public function getClassStringObjectType(): Type
 	{
 		if ($this->isClassString()->yes()) {
@@ -167,8 +183,14 @@ class ConstantStringType extends StringType implements ConstantScalarType
 	public function isSuperTypeOf(Type $type): IsSuperTypeOfResult
 	{
 		if ($type instanceof GenericClassStringType) {
+			$canBeClassString = $this->canBeClassString();
+			if ($canBeClassString->no()) {
+				return IsSuperTypeOfResult::createNo();
+			}
+
 			$genericType = $type->getGenericType();
-			if ($genericType instanceof MixedType) {
+			// the classes of a name PHPStan does not know are not known either
+			if ($genericType instanceof MixedType || $canBeClassString->maybe()) {
 				return IsSuperTypeOfResult::createMaybe();
 			}
 			if ($genericType instanceof StaticType) {
@@ -203,7 +225,7 @@ class ConstantStringType extends StringType implements ConstantScalarType
 			return IsSuperTypeOfResult::createNo();
 		}
 		if ($type instanceof ClassStringType) {
-			return $this->isClassString()->yes() ? IsSuperTypeOfResult::createMaybe() : IsSuperTypeOfResult::createNo();
+			return $this->canBeClassString()->no() ? IsSuperTypeOfResult::createNo() : IsSuperTypeOfResult::createMaybe();
 		}
 
 		if ($type instanceof self) {
